@@ -47,11 +47,34 @@ def _reference_squad(scored) -> list[int]:
     return out
 
 
-def _state(fixtures=None, scoring=None):
+def _without_expiry(bootstrap: dict) -> dict:
+    """
+    The same state with no chip deadline in view: every window open now runs
+    to GW38 and later windows are dropped.
+
+    The planner deliberately spends a chip as its window closes - at the
+    close any positive gain beats letting it lapse. Tests of double-gameweek
+    holding have to be asked away from that pressure, or they pass or fail
+    with the calendar: both did, in CI on 19 Dec, with the first-half chips
+    four gameweeks from expiring, while passing locally on the pre-season
+    snapshot.
+    """
+    bootstrap = copy.deepcopy(bootstrap)
+    now = X.next_events(bootstrap, 1)[0]
+    bootstrap["chips"] = [
+        {**c, "stop_event": 38} for c in bootstrap.get("chips", [])
+        if int(c["start_event"]) <= now <= int(c["stop_event"])
+    ]
+    return bootstrap
+
+
+def _state(fixtures=None, scoring=None, no_expiry=False):
     bs_files = sorted(SNAPS.glob("bootstrap-static_*.json.gz"), reverse=True)
     if not bs_files:
         pytest.skip("no snapshot committed")
     bootstrap = X.load_snapshot(bs_files[0])
+    if no_expiry:
+        bootstrap = _without_expiry(bootstrap)
     fx = fixtures if fixtures is not None else X.load_snapshot(
         sorted(SNAPS.glob("fixtures_*.json.gz"), reverse=True)[0])
     ps = priors.build_priors(current_team_codes={t["code"]: t["name"] for t in bootstrap["teams"]})
@@ -77,7 +100,7 @@ def _with_double(fixtures, event):
 
 def test_a_chip_is_held_for_a_double_gameweek_ahead_of_it():
     """The behaviour the whole planner exists to produce."""
-    base_bs, base_fx, _, base_events, _ = _state()
+    base_bs, base_fx, _, base_events, _ = _state(no_expiry=True)
     # Relative to the live horizon, never a literal gameweek number. This read
     # `6` and passed locally against the pre-season snapshot while failing in
     # CI from GW6 onwards, because CI fetches a live one and GW6 had passed:
@@ -86,7 +109,7 @@ def test_a_chip_is_held_for_a_double_gameweek_ahead_of_it():
     assert target != base_events[0], "need a gameweek ahead of the current one"
 
     doubled = _with_double(base_fx, target)
-    bootstrap, fx, scored, events, ids = _state(doubled)
+    bootstrap, fx, scored, events, ids = _state(doubled, no_expiry=True)
     assert len(ids) == 15, "could not assemble a legal reference squad from the pool"
 
     engine = chips.ChipEngine(bootstrap, fx, scored)
@@ -107,8 +130,8 @@ def test_a_chip_is_held_for_a_double_gameweek_ahead_of_it():
 
 
 def test_an_ordinary_run_of_gameweeks_plays_nothing():
-    """Without a double in view, no chip is worth committing."""
-    bootstrap, fx, scored, events, ids = _state()
+    """Without a double in view, and no chip about to lapse, nothing is worth committing."""
+    bootstrap, fx, scored, events, ids = _state(no_expiry=True)
     engine = chips.ChipEngine(bootstrap, fx, scored)
     decision = engine.evaluate(events[0], {"chips": []}, xi_ids=ids[:11],
                                bench_ids=ids[11:], captain_id=ids[4], squad_ids=ids)
@@ -196,3 +219,22 @@ def test_the_planner_sees_the_whole_planning_horizon():
     assert len(valued) >= min(chips.PLANNING_HORIZON, len(horizon)), (
         f"only {len(valued)} of {len(horizon)} gameweeks in the horizon were valued"
     )
+
+
+def test_near_expiry_the_planner_does_spend_a_chip():
+    """
+    The other side of _without_expiry: on the real calendar, inside the last
+    few gameweeks of a window, an ordinary run is no longer "play nothing" -
+    the planner spends a chip rather than let it lapse. Only meaningful when
+    the snapshot is near a window's end, so it asserts nothing otherwise.
+    """
+    bootstrap, fx, scored, events, ids = _state()
+    stops = [int(c["stop_event"]) for c in bootstrap.get("chips", [])
+             if int(c["start_event"]) <= events[0] <= int(c["stop_event"])]
+    if not stops or min(stops) - events[0] > 3:
+        return
+    engine = chips.ChipEngine(bootstrap, fx, scored)
+    decision = engine.evaluate(events[0], {"chips": []}, xi_ids=ids[:11],
+                               bench_ids=ids[11:], captain_id=ids[4], squad_ids=ids)
+    assert decision.chip is not None, "an expiring chip was left to lapse"
+
