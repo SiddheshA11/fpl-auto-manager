@@ -165,6 +165,9 @@ jobs:
           # was wired to nothing.
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Pinned chips ("17:none,18:freehit,19:bboost"); empty means the
+          # planner decides. A repo variable, so it changes without a commit.
+          FPL_CHIP_SCHEDULE: ${{ vars.FPL_CHIP_SCHEDULE }}
         run: |
           # --respect-window on the schedule only. It re-checks the window and
           # the marker inside manager.py rather than trusting the gate: the

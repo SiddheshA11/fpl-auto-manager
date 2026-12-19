@@ -125,6 +125,59 @@ class ChipDecision:
     reason: str
 
 
+CHIP_NAMES = ("wildcard", "freehit", "bboost", "3xc")
+
+
+def parse_schedule(spec: str) -> dict[int, str | None]:
+    """
+    "17:none,18:freehit,19:bboost" -> {17: None, 18: "freehit", 19: "bboost"}.
+
+    Raises ValueError on anything it cannot read exactly. The caller treats
+    that as "play nothing", never as "let the planner decide": a typo in a
+    pinned schedule must not be able to spend a chip.
+    """
+    out: dict[int, str | None] = {}
+    for part in (spec or "").replace(" ", "").split(","):
+        if not part:
+            continue
+        gw, sep, chip = part.partition(":")
+        if not sep or not gw.isdigit():
+            raise ValueError(f"cannot read {part!r}; expected GW:chip")
+        chip = chip.lower()
+        if chip not in (*CHIP_NAMES, "none"):
+            raise ValueError(f"unknown chip {chip!r} in {part!r}")
+        if int(gw) in out:
+            raise ValueError(f"gameweek {gw} is scheduled twice")
+        out[int(gw)] = None if chip == "none" else chip
+    if len([c for c in out.values() if c]) != len({c for c in out.values() if c}):
+        raise ValueError(f"a chip is scheduled twice in {spec!r}")
+    return out
+
+
+def apply_schedule(decision: ChipDecision, event: int, schedule: dict[int, str | None],
+                   available: set[str]) -> ChipDecision:
+    """
+    Override the planner with a pinned schedule, for gameweeks up to the last
+    one it names; after that the planner is in charge again.
+
+    The planner values each week against its own window, so with three chips
+    expiring over four gameweeks it can spend one early for a sliver - on 19
+    Dec it wanted Free Hit for +1.9 xP where a joint allocation put it two
+    weeks later. A schedule chosen across the whole window is pinned here.
+    """
+    if not schedule or event > max(schedule):
+        return decision
+    chip = schedule.get(event)
+    if chip is None:
+        return ChipDecision(None, 0.0, f"pinned schedule: no chip in GW{event}")
+    if chip not in available:
+        logger.warning("pinned schedule plays %s in GW%d, but it is not available; "
+                       "playing nothing", chip, event)
+        return ChipDecision(None, 0.0, f"pinned {chip} for GW{event} is not available")
+    gain = decision.expected_gain if decision.chip == chip else 0.0
+    return ChipDecision(chip, gain, f"pinned schedule: {chip} in GW{event}")
+
+
 def chip_windows(bootstrap: dict) -> list[dict]:
     """
     Chip windows as published by the game.

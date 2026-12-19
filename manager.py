@@ -35,7 +35,7 @@ import optimizer as optimizer_mod
 import priors
 import rivals
 import xp_model as X
-from config import FPL_TEAM_ID
+from config import CHIP_SCHEDULE, FPL_TEAM_ID
 from fpl_client import FPLClient
 from optimizer import SquadOptimizer, format_squad
 
@@ -321,6 +321,28 @@ def _alert_rotation_failed() -> None:
     )
 
 
+def _pinned(decision, event_id: int, bootstrap: dict, my_team: dict):
+    """Apply FPL_CHIP_SCHEDULE. An unreadable one plays nothing, and says so."""
+    if not CHIP_SCHEDULE:
+        return decision
+    try:
+        schedule = chips.parse_schedule(CHIP_SCHEDULE)
+    except ValueError as e:
+        logger.critical("FPL_CHIP_SCHEDULE is unreadable (%s); playing no chip", e)
+        notify.from_env().send(
+            f"*FPL weekly run*\n\nGW{event_id}: `FPL_CHIP_SCHEDULE` could not be read "
+            f"({e}), so no chip was played. Fix the repo variable."
+        )
+        return chips.ChipDecision(None, 0.0, "pinned schedule unreadable; no chip")
+    planner = decision
+    decision = chips.apply_schedule(decision, event_id, schedule,
+                                    chips.available_chips(bootstrap, my_team, event_id))
+    if decision.chip != planner.chip:
+        logger.info("pinned schedule overrides the planner (%s -> %s)",
+                    planner.chip or "none", decision.chip or "none")
+    return decision
+
+
 def _run_weekly_cycle(client, dry_run: bool = False, respect_window: bool = False,
                       max_hits: int = 2, force: bool = False) -> dict | None:
     logger.info("=" * 60)
@@ -521,6 +543,7 @@ def _run_weekly_cycle(client, dry_run: bool = False, respect_window: bool = Fals
         # weeks out beats an ordinary week now.
         squad_ids=[int(i) for i in current.squad["id"]],
     )
+    decision = _pinned(decision, event_id, bootstrap, my_team)
     logger.info("chip decision: %s (%s)", decision.chip or "none", decision.reason)
 
     logger.info("STEP 5: planning transfers")
