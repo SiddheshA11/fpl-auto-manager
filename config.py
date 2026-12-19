@@ -8,6 +8,9 @@ import os
 FPL_EMAIL = os.environ.get("FPL_EMAIL", "")
 FPL_PASSWORD = os.environ.get("FPL_PASSWORD", "")
 FPL_TEAM_ID = int(os.environ.get("FPL_TEAM_ID", "0"))
+# Pinned chips, e.g. "17:none,18:freehit,19:bboost" (see chips.apply_schedule).
+# Set as a repo variable so it can change without a commit. Empty: the planner decides.
+CHIP_SCHEDULE = os.environ.get("FPL_CHIP_SCHEDULE", "")
 # Cookie-based auth (workaround for FPL's 2024 auth changes)
 # Extract the full cookie string from your browser after logging in
 FPL_COOKIE = os.environ.get("FPL_COOKIE", "")
